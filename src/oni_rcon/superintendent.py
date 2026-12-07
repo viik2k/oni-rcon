@@ -9,7 +9,6 @@ events (`react`) and asks it, a few times a second, what face to wear (`look`).
 from __future__ import annotations
 
 import math
-import re
 import textwrap
 import time
 from dataclasses import dataclass, field, replace
@@ -19,6 +18,7 @@ from rich.text import Text
 
 from .archive import superintendent as face_grid, superintendent_at
 from .art import AMBER, CYAN, DIM, GREEN, GREY, RED, WHITE, fit, noise, pixels
+from .findings import chat_request
 
 MINI, SMALL, BIG, LARGE, XL, HUGE = 8, 12, 16, 24, 32, 40  # pixels across the face, and so cells wide: 4 to 20 rows
 WORDS = 14  # cells its name needs beside the face; the larger faces put the words under it when there's no such room
@@ -27,7 +27,6 @@ EASE = 0.28  # seconds an expression takes to settle after an event
 DEBOUNCE = 1.2  # seconds a reaction holds against another of the same weight: a busy fleet doesn't make it flicker
 BLINK_FOR = 0.22  # seconds a blink lasts
 BLINK_EVERY = 5.5  # seconds: one blink in each stretch this long, when in the stretch it varies
-CALL = re.compile(r"\b(admins?|mods?|hack\w*|cheat\w*|aimbot|wallhack)\b", re.I)  # a call for an admin, as app.ALERT
 
 
 @dataclass(frozen=True)
@@ -57,6 +56,7 @@ class Reaction:
 
 
 REACTIONS = {
+    "review": Reaction("review", "REVIEW NEEDED", AMBER, {"size": 1.18, "ex": 0.0}, 8.0, 3),
     "welcome": Reaction("welcome", "WELCOMING", GREEN, {"happy": True}, 4.0, 1),
     "call": Reaction("call", "ALARMED", RED, {"size": 1.28, "ey": -1.5, "ex": 0.0}, 6.0, 3, alert=True),
     "cheat": Reaction("cheat", "HOSTILE", RED, {"tilt": 0.6, "lid": 0.1}, 6.0, 3, alert=True),
@@ -75,9 +75,11 @@ def classify(ev: dict) -> str | None:
     if kind == "chat":
         if ev.get("channel") == "server":
             return "cheer"
-        return "call" if CALL.search(str(ev.get("text", ""))) else None
+        if "_review_alert" in ev:
+            return "review" if ev["_review_alert"] else None
+        return "call" if chat_request(ev.get("text")) else None
     if kind == "kill":
-        return "medal" if ev.get("_medals") else None
+        return "medal" if ev.get("_medals") and not ev.get("_quiet_kills") else None
     return {"join": "welcome", "cheat": "cheat", "kick": "satisfied", "ban": "satisfied",
             "mute": "unimpressed"}.get(kind)
 
@@ -136,6 +138,16 @@ class Superintendent:
 
     def held(self, t: float) -> bool:
         return t - self.since < self.current.hold
+
+    def clear(self) -> None:
+        self.current = self.before = IDLE
+        self.since, self.last = float("-inf"), ""
+
+    def report(self, subject: str, level: str) -> None:
+        """A finding (findings.py): review needed looks up from its work; a highlight is shown as a medal is."""
+        self.before = self.look_at(self.now())[0]
+        self.current = REACTIONS["review" if level == "review" else "medal"]
+        self.since, self.last, self.seen = self.now(), subject, self.seen + 1
 
     def blinking(self, t: float) -> float:
         """0 to 1: how closed the eyes are, a quick triangular dip once in each stretch of BLINK_EVERY seconds, at a
