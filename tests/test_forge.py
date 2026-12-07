@@ -753,7 +753,8 @@ def test_install_over_ssh(fake, tmp_path, monkeypatch):
 
 
 def test_install_and_load_from_f6(fake, tmp_path):
-    from oni_rcon.app import Confirm, Pick
+    from oni_rcon.app import Confirm
+    from oni_rcon.content_ui import Browser
     from oni_rcon.config import Server
     from oni_rcon.demo import serve_fakes
     from oni_rcon.forge import ForgeSetup
@@ -794,9 +795,9 @@ def test_install_and_load_from_f6(fake, tmp_path):
             await pilot.pause(0.2)
             assert not isinstance(app.screen, Confirm)
 
-            await pilot.press("l")  # load now: its map, a mode to go with it, a confirm
-            assert await until(pilot, lambda: isinstance(app.screen, Pick))
-            await pilot.press("enter")
+            await pilot.press("l")  # load now: its map, a mode to go with it from the browser, a confirm
+            assert await until(pilot, lambda: isinstance(app.screen, Browser))
+            await pilot.press(*"slayer", "enter")  # Enter takes the first that matches
             assert await until(pilot, lambda: isinstance(app.screen, Confirm))
             app.screen.query_one("#yes").press()
             fake_rcon = keep[0]
