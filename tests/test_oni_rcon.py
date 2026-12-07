@@ -888,6 +888,7 @@ def test_f4_adds_and_removes_admins():
 
 
 def test_game_queue_on_010():
+    from oni_rcon.content_ui import Browser
     assert appmod.queued({"next_games": [{"map": "guardian", "mode": "oddball"}, {"map": "valhalla"}, "The Pit"]}) == \
         [("guardian", "oddball"), ("valhalla", ""), ("The Pit", "")]
     assert appmod.queued({}) == [] and appmod.queued({"next_games": None}) == []
@@ -906,7 +907,7 @@ def test_game_queue_on_010():
 
             async def choose(*values):  # answer each dialog the op opens, in turn
                 for v in values:
-                    assert await until(pilot, lambda: isinstance(app.screen, (Pick, appmod.Confirm)))
+                    assert await until(pilot, lambda: isinstance(app.screen, (Pick, Browser, appmod.Confirm)))
                     app.screen.dismiss(v)
                     await pilot.pause()
 

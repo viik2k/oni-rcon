@@ -992,6 +992,11 @@ GUIDE = [
     ("F3  OPERATIONS  ·  running the match", [
         ("Buttons", "Change map or mode, queue what plays next, end the round, shuffle teams, run votes, broadcast, "
                     "and server settings. Anything that ends a game asks first."),
+        ("Content", "CHANGE MAP, CHANGE MODE, LOAD, QUEUE NEXT and the GAME QUEUE list what the server can load in "
+                    "groups: stock maps and game types, mods, ReclaimerForge downloads, your own content folder, the "
+                    "Halo 3 and Matchmaking variants, saved and Workshop variants. Type to filter (a small typo still "
+                    "finds it), click NAME or INSTALLED (or press s) to order, again to turn it round; ● marks what's "
+                    "playing."),
         ("Credit", "When the map or gametype playing came from ReclaimerForge, the sitrep's FORGE line names it and "
                    "whoever made it."),
         ("Version", "A server lets in only players on exactly its version, and players' games update themselves as "
@@ -1495,6 +1500,7 @@ class OniApp(App):
         self.tunnels: dict[str, Tunnel] = {}
         self.history: list[str] = []
         self.hpos, self.draft = 0, ""
+        self.browse_order = ("name", False)  # the content browser's last order, for the next look
         self.row_players: dict[str, dict] = {}
         self.ban_rows: dict[str, str] = {}
         self.vpn_rows: dict[str, str] = {}
@@ -3401,6 +3407,20 @@ class OniApp(App):
                                (f"  {e.get('reference', '')}", DIM)), str(pick(e, "reference", "name")))
                 for e in st.data.get(what, {}).get("entries") or []]
 
+    async def browse(self, st: Station, what: str, title: str, keep: str | None = None) -> str | None:
+        """The map or game type browser for one server: what it can load, in groups. keep: a first choice that sends
+        nothing ("keep the current rules"), whose value is "". Returns the reference to send, or None."""
+        from .content import items_for
+        from .content_ui import Browser, Keep
+        playing = str(st.data.get("status", {}).get("map" if what == "maps" else "mode") or "")
+        sort, flip = self.browse_order
+        browser = Browser(title, what, items_for(st.data.get(what, {}).get("entries") or [],
+                                                 self.fstate.installed(st.server.where)),
+                          sort=sort, flip=flip, keep=Keep(keep) if keep else None, playing=playing)
+        got = await self.push_screen_wait(browser)
+        self.browse_order = (browser.sort, browser.flip)
+        return got
+
     @work(exclusive=True, group="dialog")
     async def op(self, name: str) -> None:
         st = self.cur
@@ -3422,18 +3442,15 @@ class OniApp(App):
         if name in ("load", "map", "mode", "nextmap"):
             mp = md = ""
             if name != "mode":
-                maps = self.entries(st, "maps")
-                if not maps:
+                if not self.entries(st, "maps"):
                     self.notify("Map list not loaded yet.", severity="warning")
                     return
-                mp = await self.push_screen_wait(Pick("SELECT MAP", maps))
+                mp = await self.browse(st, "maps", "SELECT MAP")
                 if not mp:
                     return
             if name != "map":
-                modes = self.entries(st, "modes")
-                if name == "nextmap":
-                    modes = [(Text("(keep the current rules)", DIM), "")] + modes
-                md = await self.push_screen_wait(Pick("SELECT MODE", modes))
+                md = await self.browse(st, "modes", f"{mp} · SELECT MODE" if mp else "SELECT MODE",
+                                       keep="(keep the current rules)" if name == "nextmap" else None)
                 if md is None or (name != "nextmap" and not md):
                     return
             args = [a for a in (mp, md) if a]
@@ -3452,13 +3469,11 @@ class OniApp(App):
                    for i, (mp, md) in enumerate(q, 1)]
                 + ([(Text("CLEAR THE QUEUE", RED), "clear")] if len(q) > 1 else [])))
             if what == "add":
-                maps = self.entries(st, "maps")
-                if not maps:
+                if not self.entries(st, "maps"):
                     self.notify("Map list not loaded yet.", severity="warning")
                     return
-                mp = await self.push_screen_wait(Pick("QUEUE · SELECT MAP", maps))
-                md = mp and await self.push_screen_wait(Pick(
-                    "QUEUE · SELECT MODE", [(Text("(keep the current rules)", DIM), "")] + self.entries(st, "modes")))
+                mp = await self.browse(st, "maps", "QUEUE · SELECT MAP")
+                md = mp and await self.browse(st, "modes", f"QUEUE · {mp} · SELECT MODE", keep="(keep the current rules)")
                 if mp and md is not None:
                     self.send(st, "queue", "add", *[a for a in (mp, md) if a], then=("status",))
             elif what == "clear":
@@ -4034,10 +4049,10 @@ class OniApp(App):
         what, ref = found
         title = entry.get("title") or ref
         if what == "maps":
-            other = await self.push_screen_wait(Pick(f"{title} · SELECT MODE", self.entries(st, "modes")))
+            other = await self.browse(st, "modes", f"{title} · SELECT MODE")
             args = [ref, other]
         else:
-            other = await self.push_screen_wait(Pick(f"{title} · SELECT MAP", self.entries(st, "maps")))
+            other = await self.browse(st, "maps", f"{title} · SELECT MAP")
             args = [other, ref]
         if not other:
             return
