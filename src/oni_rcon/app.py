@@ -964,6 +964,9 @@ GUIDE = [
         ("Servers", "Your servers are on the left. Click one, or press 1 to 9. A green ◉ is connected; a red ○ "
                     "says why it isn't, and retries by itself."),
         ("Go to", "g lists every server, the busiest first: type part of a name and press Enter."),
+        ("Find a player", "Ctrl+F searches every connected server's players at once: a name (a typo of four letters or "
+                          "more still finds them), @tag, clan:, team:, id:, server:, node: or port:, all of which must "
+                          "match the same player. Enter opens their server on F1 with them selected."),
         ("Tabs", "F1 to F7, or click the names along the top."),
         ("Anything", "Ctrl+P opens a searchable list of every action. Rest the mouse on a button to see what it does."),
         ("Superintendent", "The small green face on the left, on every tab, watches every server's feed. It welcomes a "
@@ -1454,7 +1457,7 @@ class OniApp(App):
         Binding("ctrl+b", "broadcast", "Broadcast"),
         Binding("ctrl+r", "refresh", "Refresh"), Binding("x", "redact", "Redact"),
         Binding("question_mark", "help", "Help"), Binding("slash", "focus_input", "Type", show=False),
-        Binding("g", "goto", "Go to", show=False),
+        Binding("g", "goto", "Go to", show=False), Binding("ctrl+f", "find_player", "Find player", show=False),
         *[Binding(str(i), f"station({i - 1})", show=False) for i in range(1, 10)],
     ]
 
@@ -3249,6 +3252,31 @@ class OniApp(App):
         if i is not None:
             self.action_station(int(i))
 
+    @work(exclusive=True, group="dialog")
+    async def action_find_player(self) -> None:
+        """Ctrl+F: a player on any connected server, by name, tag, clan, team, ID, server or address; the one picked
+        opens on F1, on their server, selected."""
+        from .player_search import PlayerSearch
+        found = await self.push_screen_wait(PlayerSearch(self.stations, self.redact))
+        if found is None or found.index >= len(self.stations):
+            return
+        st = self.stations[found.index]
+        self.action_station(st.index)
+        ready = asyncio.Event()
+        self.call_after_refresh(ready.set)
+        await asyncio.wait_for(ready.wait(), 3)
+        if self.cur is not st:
+            return
+        self.action_tab("assets")
+        self.paint_players()
+        roster = self.query_one("#players", Roster)
+        if found.key in roster.ids:
+            roster.move_cursor(row=roster.ids.index(found.key))
+            self.paint_dossier()
+            roster.focus()
+        else:
+            self.notify(f"{found.name} has left {st.label}.", title="FIND A PLAYER", severity="warning")
+
     def action_focus_input(self) -> None:
         tabs = self.query_one(TabbedContent)
         if tabs.active == "forge":
@@ -3285,6 +3313,8 @@ class OniApp(App):
     def get_system_commands(self, screen):
         yield from super().get_system_commands(screen)
         yield SystemCommand("Go to station", "every station, the busiest first  (g)", self.action_goto)
+        yield SystemCommand("Find a player", "on any station, by name, tag, clan, team, ID or address  (Ctrl+F)",
+                            self.action_find_player)
         for i, st in enumerate(self.stations):  # the palette reads titles as markup, and labels come from servers
             yield SystemCommand(escape(f"Station {i + 1}: {st.label}"), escape(st.server.where),
                                 lambda i=i: self.action_station(i))
