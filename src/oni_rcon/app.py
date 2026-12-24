@@ -52,6 +52,7 @@ from . import plugins as pl
 from .projects import mixed_by_project, project_of
 from .update import behind, semver, since
 from .plugins import ACTION_TIMEOUT, VIEW_TIMEOUT, Manifest, PluginError, PluginSetup, server_name
+from .findings import Findings, public_roster, quiet_kill_mode
 from .medals import Medals
 from .prefs import Prefs
 from .rcon import Rcon, Tunnel
@@ -101,7 +102,6 @@ VIEW_NAMES = {"installed": "INSTALLED HERE"}
 OVERLAP = 300  # seconds the changes feed is read back over each time: a change written late isn't missed
 RECONCILE = 6 * 3600  # seconds between fetching every installed listing whole, for whatever the feed missed
 KIND_COLOR = {"map": CYAN, "gametype": AMBER, "playlist": GOLD}
-ALERT = re.compile(r"\b(admins?|mods?|hack\w*|cheat\w*|aimbot|wallhack)\b", re.I)
 ADDRESS_KEYS = {"address", "ip", "ip_address", "addr"}
 IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 REFS = ("killer", "victim", "name", "player", "from", "sender")  # event fields that can name a player by engine ID
@@ -178,7 +178,8 @@ TIPS = {
     "fg-key": "Load your own ReclaimerForge API key.  Key: k",
     "fg-more": "Fetch the next page of the catalog.  Key: n",
     "super": "The Superintendent watches every server's feed and reacts: it welcomes a join, startles at a call for an "
-             "admin, scowls at a cheat flag, approves a kick or ban, is impressed by a medal and unimpressed by a mute.",
+             "admin, scowls at a cheat flag, approves a kick or ban, is impressed by a medal and unimpressed by a mute. "
+             "Click it, or F8, for what it noticed in the last hour and the evidence behind each.",
     "forge-sort": "How the catalog is ordered, what ReclaimerForge is featuring (favourites), or what's installed "
                   "on this server.  Key: s",
     "forge-window": "The stretch of time trending and rising count over.  Key: w",
@@ -964,11 +965,18 @@ GUIDE = [
         ("Servers", "Your servers are on the left. Click one, or press 1 to 9. A green ◉ is connected; a red ○ "
                     "says why it isn't, and retries by itself."),
         ("Go to", "g lists every server, the busiest first: type part of a name and press Enter."),
+        ("Find a player", "Ctrl+F searches every connected server's players at once: a name (a typo of four letters or "
+                          "more still finds them), @tag, clan:, team:, id:, server:, node: or port:, all of which must "
+                          "match the same player. Enter opens their server on F1 with them selected."),
         ("Tabs", "F1 to F7, or click the names along the top."),
         ("Anything", "Ctrl+P opens a searchable list of every action. Rest the mouse on a button to see what it does."),
         ("Superintendent", "The small green face on the left, on every tab, watches every server's feed. It welcomes a "
                            "join, startles at a call for an admin, scowls at a cheat flag, approves a kick or ban, is "
-                           "impressed by a medal and unimpressed by a mute; the word under it says how it feels."),
+                           "impressed by a medal and unimpressed by a mute; the word under it says how it feels. F8, "
+                           "or a click on it, lists its findings of the last hour with their evidence: calls for an "
+                           "admin and player reports (with the chat around them), kick-vote fights, kill bursts, the "
+                           "server's cheat flags. They are for you to review: nothing is kicked or banned for you. "
+                           "CLEAR ALL acknowledges them."),
     ]),
     ("F1  ASSETS  ·  the players", [
         ("Pick a player", "Click a row, or move with ↑ ↓. Their file opens on the right, with buttons to tell, kick, "
@@ -992,6 +1000,11 @@ GUIDE = [
     ("F3  OPERATIONS  ·  running the match", [
         ("Buttons", "Change map or mode, queue what plays next, end the round, shuffle teams, run votes, broadcast, "
                     "and server settings. Anything that ends a game asks first."),
+        ("Content", "CHANGE MAP, CHANGE MODE, LOAD, QUEUE NEXT and the GAME QUEUE list what the server can load in "
+                    "groups: stock maps and game types, mods, ReclaimerForge downloads, your own content folder, the "
+                    "Halo 3 and Matchmaking variants, saved and Workshop variants. Type to filter (a small typo still "
+                    "finds it), click NAME or INSTALLED (or press s) to order, again to turn it round; ● marks what's "
+                    "playing."),
         ("Credit", "When the map or gametype playing came from ReclaimerForge, the sitrep's FORGE line names it and "
                    "whoever made it."),
         ("Version", "A server lets in only players on exactly its version, and players' games update themselves as "
@@ -1451,10 +1464,10 @@ class OniApp(App):
         Binding("f3", "tab('operations')", "Ops"), Binding("f4", "tab('blacklist')", "Blacklist"),
         Binding("f5", "tab('console')", "Console"), Binding("f6", "tab('forge')", "Forge"),
         Binding("f7", "tab('health')", "Health"), Binding("f10", "tab('plugins')", "Plug-ins"),
-        Binding("ctrl+b", "broadcast", "Broadcast"),
+        Binding("f8", "findings", "Findings", show=False), Binding("ctrl+b", "broadcast", "Broadcast"),
         Binding("ctrl+r", "refresh", "Refresh"), Binding("x", "redact", "Redact"),
         Binding("question_mark", "help", "Help"), Binding("slash", "focus_input", "Type", show=False),
-        Binding("g", "goto", "Go to", show=False),
+        Binding("g", "goto", "Go to", show=False), Binding("ctrl+f", "find_player", "Find player", show=False),
         *[Binding(str(i), f"station({i - 1})", show=False) for i in range(1, 10)],
     ]
 
@@ -1480,6 +1493,7 @@ class OniApp(App):
         self.forge_note, self.forge_stale, self.forge_opened = "", 0, False
         self.featured: dict[str, str] = {}  # listing id -> the favourites collection it's in, while that view is up
         self.sup, self.sup_key, self.sup_fit = Superintendent(), None, None  # it, what it drew, the layout it fits
+        self.findings = Findings()  # what the Superintendent noticed in the last hour, with the evidence (F8)
         self.versions_for = ""  # the listing whose versions the table shows: its cursor starts on the newest installable
         self.detail_want: str | None = None  # the listing whose versions are being fetched
         self.watching, self.watch_said = False, ""  # a look at the changes feed under way; the last fault told
@@ -1495,6 +1509,7 @@ class OniApp(App):
         self.tunnels: dict[str, Tunnel] = {}
         self.history: list[str] = []
         self.hpos, self.draft = 0, ""
+        self.browse_order = ("name", False)  # the content browser's last order, for the next look
         self.row_players: dict[str, dict] = {}
         self.ban_rows: dict[str, str] = {}
         self.vpn_rows: dict[str, str] = {}
@@ -1822,6 +1837,119 @@ class OniApp(App):
     @on(events.Click, "#banner")
     def _banner(self) -> None:
         self.hide_banner()
+
+    # --- Superintendent findings (F8) ----------------------------------------------------------------------------
+    def action_clear_alerts(self) -> None:
+        """CLEAR ALL in F8: acknowledge every station's alerts and every finding so far, hidden cards included."""
+        self.alert_at = float("-inf")
+        self.hide_banner()
+        self.clear_notifications()
+        self.findings.acknowledge()
+        self.sup.clear()
+        for st in self.stations:
+            st.alerts, st.flash = 0, 0
+        self.paint_all()
+        self.tick_super()
+
+    @on(events.Click, "#super")
+    def action_findings(self) -> None:
+        from .finding_view import FindingsView
+        if not isinstance(self.screen, FindingsView):
+            self.push_screen(FindingsView())
+
+    def finding_coverage(self) -> str:
+        online = sum(st.online for st in self.stations)
+        return (f"Live events: {online}/{len(self.stations)} servers connected. "
+                "Observations run while this console is open. "
+                "Perfection appears only if the server supplies an explicit medal event.")
+
+    def report_finding(self, finding, st: Station) -> None:
+        self.sup.report(redact_text(f"{st.label}: {finding.title}", self.redact), finding.level)
+        if finding.level != "review":
+            return
+        # Only the locally checked finding ID goes into a link; player text is always literal.
+        if re.fullmatch(r"[0-9a-f]{24}", finding.id):
+            message = escape(scrub(redact_text(finding.title, self.redact)))
+            label = escape(scrub(redact_text(st.label, self.redact)))
+            message += f"\n[@click=app.open_finding('{finding.id}', 'server')]SERVER: {label}[/]"
+            if finding.subjects:
+                label = escape(scrub(redact_text(str(finding.subjects[0].get("name") or "Unknown"), self.redact)))
+                message += f"\n[@click=app.open_finding('{finding.id}')]VIEW PLAYER: {label}[/]"
+            message += " · F8 evidence"
+            App.notify(self, message, markup=True, title=scrub(f"REVIEW NEEDED · {st.label}"), severity="warning",
+                       timeout=12)
+        else:
+            self.notify(finding.title + " · F8 for evidence", title=f"REVIEW NEEDED · {st.label}", severity="warning",
+                        timeout=12)
+        self.alert(st)
+
+    def finding_context(self, st: Station) -> dict:
+        status = st.data.get("status", {})
+        status = status if isinstance(status, dict) else {}
+        return {**status, "name": " ".join(str(v or "") for v in (status.get("name"), st.server.name, st.label))}
+
+    async def show_assets(self, st: Station) -> bool:
+        """Open a server on F1. False when the operator moved to another one meanwhile. The switch happens when the
+        list's own event arrives, which can be after a refresh: going on before it would leave whoever is first in
+        that server's roster highlighted instead of the player asked for."""
+        self.action_station(st.index)
+        listing, late = self.query_one("#stations", ListView), time.monotonic() + 3
+        while self.cur is not st and listing.index == st.index and time.monotonic() < late:
+            await asyncio.sleep(0.02)
+        if self.cur is not st:
+            return False
+        self.action_tab("assets")
+        return True
+
+    @work(exclusive=True, group="finding-navigation")
+    async def action_open_finding(self, ident: str, role: str = "subject", index: int = 0) -> None:
+        """Read-only navigation: a finding never becomes a kick or a ban, and never guesses who a player is."""
+        from .finding_view import FindingsView
+        row = next((r for r in self.findings.recent() if r.id == ident), None)
+        if not row:
+            self.notify("This finding has expired. F8 lists the current ones.", severity="warning")
+            return
+        if isinstance(self.screen, FindingsView):
+            self.screen.dismiss(None)
+        elif isinstance(self.screen, ModalScreen):
+            self.notify("Close the dialog that's open before opening a finding.", severity="warning")
+            return
+        st = next((s for s in self.stations if str(s.index) == row.server), None)
+        if not st:
+            self.notify("That server is no longer in the list.", severity="warning")
+            return
+        messages = row.chat_context.get("messages", [])
+        target = (messages[index].get("speaker", {}) if role == "chat" and 0 <= index < len(messages) else
+                  row.reporter if role == "reporter" else
+                  row.subjects[index] if role == "subject" and 0 <= index < len(row.subjects) else {})
+        target = target if isinstance(target, dict) else {}
+        if not await self.show_assets(st):
+            return
+        notice, player_id, verified = "Server opened.", str(target.get("id") or ""), None
+        try:
+            reply = await st.rcon.call("players") if st.online else {}
+            if not reply.get("ok") or not isinstance(reply.get("data", {}).get("players"), list):
+                raise ValueError("no roster")
+            st.data["players"] = reply["data"]
+            st.learn(st.players)
+            matches = [p for p in st.players
+                       if player_id and str(pick(p, "player_id", "id", default="")).casefold() == player_id.casefold()]
+            if len(matches) == 1:
+                verified, notice = target_of(matches[0]), "Selected the player by their ID."
+            elif target:
+                notice = ("The player has left, or more than one matches: nobody selected." if player_id else
+                          "The finding doesn't name one player: nobody selected.")
+        except Exception:
+            notice = "The roster can't be read right now: nobody selected."
+        if self.cur is not st:  # the operator moved to another server while the roster was being read
+            return
+        self.paint_players()
+        roster = self.query_one("#players", Roster)
+        if verified is not None and verified in roster.ids:
+            roster.move_cursor(row=roster.ids.index(verified))
+        self.paint_dossier()
+        roster.focus()
+        self.notify(redact_text(f"{row.title} · {notice}", self.redact), title=f"FINDING · {st.label}", timeout=8)
 
     def paint_health(self) -> None:
         now = time.time()
@@ -2296,6 +2424,14 @@ class OniApp(App):
         """Redraw the Superintendent when its face or words changed: a blink, an easing expression, a new reaction."""
         if not self.is_running:  # the timer can fire once more while quitting
             return
+        latest = next((r for r in self.findings.recent() if r.at > self.findings.acknowledged_at), None)
+        if latest and time.time() - latest.at <= 300 and not self.sup.held(self.sup.now()):
+            # an unacknowledged finding stays under the face for 5 minutes, once a newer reaction has had its moment
+            station = next((st for st in self.stations if str(st.index) == latest.server), None)
+            self.sup.last = redact_text(f"{station.label if station else latest.server}: {latest.title} · F8",
+                                        self.redact)
+        elif self.sup.last.endswith(" · F8"):
+            self.sup.last = ""
         self.sup.motion = self.animation_level != "none"
         box, n = self.query_one("#super", Static), self.sup_size()
         if (n, self.size) != self.sup_fit:  # the terminal or the sidebar changed: the list makes room again
@@ -2341,6 +2477,7 @@ class OniApp(App):
         if not self.is_running:  # a late reply or event while quitting: the widgets are already gone
             return
         st = self.by_rcon[rcon]
+        self.findings.reset(str(st.index))  # evidence never spans a gap in the feed
         if state == "online":
             st.medals.new_game()  # what happened while we were away is unknown
             self.relabel()
@@ -2561,6 +2698,10 @@ class OniApp(App):
         if self.raw_events:
             self.log_cmd(Text(f"{st.label} ◂ ", CYAN) + Text(json.dumps(redact_data(ev, self.redact)), DIM))
         names = st.names
+        context = self.finding_context(st)
+        findings = self.findings.ingest(str(st.index), ev, names, context, public_roster(st.players))
+        for finding in findings:
+            self.report_finding(finding, st)
         if ev.get("event") == "join":  # a join names the player by ID: kills that follow may use it
             st.past.update({f: str(pick(ev, "name", "player", default="?")) for f in id_forms(pick(ev, "id", "player_id"))
                             if len(f) >= 8})
@@ -2568,7 +2709,9 @@ class OniApp(App):
         if note_kick(st.kicks, ev) and st is self.cur:
             self.paint_bans()
         ev = resolve(ev, names, st.ident)
-        kind, text = ev.get("event"), str(ev.get("text", ""))
+        kind = ev.get("event")
+        if kind == "chat":  # the findings decide whether chat is a call for review, not a word like "mod" alone
+            ev["_review_alert"] = any(f.level == "review" for f in findings)
         if kind == "kill":
             if any(i in st.aliases.values() for i in (ev.get("killer"), ev.get("victim"))):
                 self.fetch(st, "players")  # someone the roster hasn't caught up with: ask again
@@ -2576,17 +2719,10 @@ class OniApp(App):
             killer = pick(ev, "killer")
             ev["_medals"] = st.medals.kill(None if killer is None else who(killer, names),
                                            who(pick(ev, "victim"), names), time.monotonic())
+            ev["_quiet_kills"] = quiet_kill_mode(context)  # Infection and SWAT-style modes: medals come too fast
         st.activity.append(time.monotonic())
         self.log_event(st, ev)
         self.sup.react(ev, reaction_words(ev, names, self.redact) if self.sup.wants(ev) else "")
-        if kind == "chat" and ev.get("channel") != "server" and ALERT.search(text):
-            self.notify(redact_text(f"{who(pick(ev, 'name', 'player'), names)}: {text}", self.redact),
-                        title=f"CALL FOR ADMIN · {st.label}", severity="warning", timeout=12)
-            self.alert(st)
-        elif kind == "cheat":
-            self.notify(describe(ev, names, self.redact).plain, title=f"ANTI-CHEAT · {st.label}", severity="error",
-                        timeout=12)
-            self.alert(st)
         if kind in ("join", "leave", "refused", "kick", "ban", "mute", "unmute", "control", "admin_added", "admin_removed"):
             self.fetch(st, "players", "status")
         if kind in ("ban", "unban"):
@@ -3249,6 +3385,26 @@ class OniApp(App):
         if i is not None:
             self.action_station(int(i))
 
+    @work(exclusive=True, group="dialog")
+    async def action_find_player(self) -> None:
+        """Ctrl+F: a player on any connected server, by name, tag, clan, team, ID, server or address; the one picked
+        opens on F1, on their server, selected."""
+        from .player_search import PlayerSearch
+        found = await self.push_screen_wait(PlayerSearch(self.stations, self.redact))
+        if found is None or found.index >= len(self.stations):
+            return
+        st = self.stations[found.index]
+        if not await self.show_assets(st):
+            return
+        self.paint_players()
+        roster = self.query_one("#players", Roster)
+        if found.key in roster.ids:
+            roster.move_cursor(row=roster.ids.index(found.key))
+            self.paint_dossier()
+            roster.focus()
+        else:
+            self.notify(f"{found.name} has left {st.label}.", title="FIND A PLAYER", severity="warning")
+
     def action_focus_input(self) -> None:
         tabs = self.query_one(TabbedContent)
         if tabs.active == "forge":
@@ -3285,6 +3441,8 @@ class OniApp(App):
     def get_system_commands(self, screen):
         yield from super().get_system_commands(screen)
         yield SystemCommand("Go to station", "every station, the busiest first  (g)", self.action_goto)
+        yield SystemCommand("Find a player", "on any station, by name, tag, clan, team, ID or address  (Ctrl+F)",
+                            self.action_find_player)
         for i, st in enumerate(self.stations):  # the palette reads titles as markup, and labels come from servers
             yield SystemCommand(escape(f"Station {i + 1}: {st.label}"), escape(st.server.where),
                                 lambda i=i: self.action_station(i))
@@ -3295,6 +3453,10 @@ class OniApp(App):
                 yield SystemCommand(f"Ops: {label.title()}", f"{op} on the selected station", lambda op=op: self.op(op))
         for op, label, _ in BAN_OPS:
             yield SystemCommand(f"Blacklist: {label.split('  ')[0].title()}", op, lambda op=op: self.bl(op))
+        yield SystemCommand("Superintendent findings", "what it noticed in the last hour, with the evidence  (F8)",
+                            self.action_findings)
+        yield SystemCommand("Clear all alerts", "acknowledge every server's alerts and every finding so far",
+                            self.action_clear_alerts)
         yield SystemCommand("Toggle address redaction", "hide or show player IPs", self.action_redact)
         yield SystemCommand("Boot sequence: " + ("quick after the first run" if self.prefs.full_intro
                                                  else "full every time"),
@@ -3401,6 +3563,20 @@ class OniApp(App):
                                (f"  {e.get('reference', '')}", DIM)), str(pick(e, "reference", "name")))
                 for e in st.data.get(what, {}).get("entries") or []]
 
+    async def browse(self, st: Station, what: str, title: str, keep: str | None = None) -> str | None:
+        """The map or game type browser for one server: what it can load, in groups. keep: a first choice that sends
+        nothing ("keep the current rules"), whose value is "". Returns the reference to send, or None."""
+        from .content import items_for
+        from .content_ui import Browser, Keep
+        playing = str(st.data.get("status", {}).get("map" if what == "maps" else "mode") or "")
+        sort, flip = self.browse_order
+        browser = Browser(title, what, items_for(st.data.get(what, {}).get("entries") or [],
+                                                 self.fstate.installed(st.server.where)),
+                          sort=sort, flip=flip, keep=Keep(keep) if keep else None, playing=playing)
+        got = await self.push_screen_wait(browser)
+        self.browse_order = (browser.sort, browser.flip)
+        return got
+
     @work(exclusive=True, group="dialog")
     async def op(self, name: str) -> None:
         st = self.cur
@@ -3422,18 +3598,15 @@ class OniApp(App):
         if name in ("load", "map", "mode", "nextmap"):
             mp = md = ""
             if name != "mode":
-                maps = self.entries(st, "maps")
-                if not maps:
+                if not self.entries(st, "maps"):
                     self.notify("Map list not loaded yet.", severity="warning")
                     return
-                mp = await self.push_screen_wait(Pick("SELECT MAP", maps))
+                mp = await self.browse(st, "maps", "SELECT MAP")
                 if not mp:
                     return
             if name != "map":
-                modes = self.entries(st, "modes")
-                if name == "nextmap":
-                    modes = [(Text("(keep the current rules)", DIM), "")] + modes
-                md = await self.push_screen_wait(Pick("SELECT MODE", modes))
+                md = await self.browse(st, "modes", f"{mp} · SELECT MODE" if mp else "SELECT MODE",
+                                       keep="(keep the current rules)" if name == "nextmap" else None)
                 if md is None or (name != "nextmap" and not md):
                     return
             args = [a for a in (mp, md) if a]
@@ -3452,13 +3625,11 @@ class OniApp(App):
                    for i, (mp, md) in enumerate(q, 1)]
                 + ([(Text("CLEAR THE QUEUE", RED), "clear")] if len(q) > 1 else [])))
             if what == "add":
-                maps = self.entries(st, "maps")
-                if not maps:
+                if not self.entries(st, "maps"):
                     self.notify("Map list not loaded yet.", severity="warning")
                     return
-                mp = await self.push_screen_wait(Pick("QUEUE · SELECT MAP", maps))
-                md = mp and await self.push_screen_wait(Pick(
-                    "QUEUE · SELECT MODE", [(Text("(keep the current rules)", DIM), "")] + self.entries(st, "modes")))
+                mp = await self.browse(st, "maps", "QUEUE · SELECT MAP")
+                md = mp and await self.browse(st, "modes", f"QUEUE · {mp} · SELECT MODE", keep="(keep the current rules)")
                 if mp and md is not None:
                     self.send(st, "queue", "add", *[a for a in (mp, md) if a], then=("status",))
             elif what == "clear":
@@ -4034,10 +4205,10 @@ class OniApp(App):
         what, ref = found
         title = entry.get("title") or ref
         if what == "maps":
-            other = await self.push_screen_wait(Pick(f"{title} · SELECT MODE", self.entries(st, "modes")))
+            other = await self.browse(st, "modes", f"{title} · SELECT MODE")
             args = [ref, other]
         else:
-            other = await self.push_screen_wait(Pick(f"{title} · SELECT MAP", self.entries(st, "maps")))
+            other = await self.browse(st, "maps", f"{title} · SELECT MAP")
             args = [other, ref]
         if not other:
             return

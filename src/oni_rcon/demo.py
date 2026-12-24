@@ -20,6 +20,13 @@ CALLSIGNS = ["Bravo", "Echo 4", "Viper", "Nomad", "Ghost", "Rook", "Sable", "Kes
 MAPS = ["guardian", "the_pit", "narrows", "construct", "valhalla", "sandtrap", "high_ground", "last_resort",
         "isolation", "epitaph", "foundry", "standoff", "snowbound", "heretic"]
 MODES = ["Slayer", "Team Slayer", "Capture the Flag", "Oddball", "King of the Hill", "Territories", "Assault", "SWAT"]
+# shaped like a real server's lists: base maps by engine name, then variants from Halo 3, MCC and the content folder
+DEMO_MAP_VARIANTS = [("Guardian", "default_guardian_012.mvar"), ("MLG Guardian", "MLG Guardian"),
+                     ("SWAT Guardian", "SWAT Guardian"), ("Pit Stop", "Maps/Forge/rf-3c1d0a9e44b2f7d81e02.json"),
+                     ("Club Dead", "Maps/Club Dead.mvar")]
+DEMO_MODE_VARIANTS = [("Team Slayer", "2v2_team_slayer_010.bin"), ("MLG Team Slayer", "mlg_cstruct_ts8_010.bin"),
+                      ("Fiesta Small", "FIESTA SMALL"), ("UFM | Team KOTH", "Game Modes/Forge/UFM Encompass/UFM _Team_KOTH.json")]
+DEMO_MODS = [("Hang 'Em High", "hang_em_high")]
 TEAMS = ["red", "blue"]
 WEAPONS = ["battle rifle", "sniper rifle", "shotgun", "energy sword", "frag grenade", "rocket launcher", "melee"]
 CHAT = ["gg", "nice shot", "who has sniper?", "lag on blue base", "rematch?", "ez", "push top mid",
@@ -144,9 +151,14 @@ class Fake:
                                     "players": self.players},
                 "status": lambda: self.status,
                 "maps": lambda: {"entries": [{"kind": "map", "name": m.replace("_", " ").title(), "reference": m}
-                                             for m in MAPS] + self.installed(".map")},
+                                             for m in MAPS]
+                                 + [{"kind": "map", "name": n, "reference": r} for n, r in DEMO_MODS]
+                                 + [{"kind": "variant", "name": n, "reference": r} for n, r in DEMO_MAP_VARIANTS]
+                                 + self.installed(".map")},
                 "modes": lambda: {"entries": [{"kind": "mode", "name": m, "reference": m.lower().replace(" ", "_")}
-                                              for m in MODES] + self.installed(".gt")},
+                                              for m in MODES]
+                                  + [{"kind": "variant", "name": n, "reference": r} for n, r in DEMO_MODE_VARIANTS]
+                                  + self.installed(".gt")},
                 "bans": lambda: self.bans,
                 "vpn": lambda: {"allowed": self.allowed, "block_vpn": True, "ranges": 41812, "fail_closed": False,
                                 "lists": self.vpn_lists()},

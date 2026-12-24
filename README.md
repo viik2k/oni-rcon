@@ -96,7 +96,8 @@ Also:
   Workshop variants) instead of one long list. Type to filter (every word has to match a name, author, folder or file),
   order by name, install date, downloads or rating (click a button again to turn it round), and a ● marks what is
   playing now. With a ReclaimerForge key loaded, a last group offers maps and game types the server doesn't have yet:
-  choosing one asks, then installs it. (From ibigs/oni-rcon, by RifleJock.)
+  choosing one asks, then installs it. That group and the
+  downloads and rating orders are in the desktop app only. (From ibigs/oni-rcon, by RifleJock.)
 - **Game queue.** On a Reclaimer 0.10 server, GAME QUEUE (F3) lines up to 16 games to play after this one: add a map and
   mode, remove one, or clear the lot. The queued games show first in ROTATION as Q1, Q2 and so on. A playlist server set to
   `queue_mode = "ballot"` puts them on the ballots instead of playing them in turn.
@@ -531,7 +532,7 @@ needs, written for those projects' developers. The demo's third server is a pret
 | `1`–`9` | select server |
 | `g` | go to any server: the list puts the busiest first and filters as you type |
 | `Ctrl+F` | find a player on any server |
-| `F8` | the Superintendent's findings (the desktop app) |
+| `F8` | the Superintendent's findings |
 | `Ctrl+B` | broadcast |
 | `Ctrl+R` | refresh now (on F7, read every health report now; on F10, ask every plug-in) |
 | `Ctrl+P` | command palette |
