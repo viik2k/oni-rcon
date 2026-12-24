@@ -228,8 +228,9 @@ class Findings:
     def ingest(self, server, event, names=None, context=None, roster=()):
         now, names, context = self.now(), names or {}, context or {}
         stamp = event.get('time', now)
-        if type(stamp) not in (int, float) or not math.isfinite(stamp) or not 0 <= now - stamp <= 30:
+        if type(stamp) not in (int, float) or not math.isfinite(stamp) or abs(now - stamp) > 30:
             return []
+        stamp = min(stamp, now)  # a server clock a little ahead of this one, as on the desktop
         kind = event.get('event')
         if kind in ('lagged', 'phase') or (kind == 'control' and event.get('action') == 'kill_feed' and not event.get('ok')):
             self.reset(server, keep_chat=kind != 'lagged')

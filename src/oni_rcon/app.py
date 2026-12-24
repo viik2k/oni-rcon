@@ -1888,6 +1888,19 @@ class OniApp(App):
         status = status if isinstance(status, dict) else {}
         return {**status, "name": " ".join(str(v or "") for v in (status.get("name"), st.server.name, st.label))}
 
+    async def show_assets(self, st: Station) -> bool:
+        """Open a server on F1. False when the operator moved to another one meanwhile. The switch happens when the
+        list's own event arrives, which can be after a refresh: going on before it would leave whoever is first in
+        that server's roster highlighted instead of the player asked for."""
+        self.action_station(st.index)
+        listing, late = self.query_one("#stations", ListView), time.monotonic() + 3
+        while self.cur is not st and listing.index == st.index and time.monotonic() < late:
+            await asyncio.sleep(0.02)
+        if self.cur is not st:
+            return False
+        self.action_tab("assets")
+        return True
+
     @work(exclusive=True, group="finding-navigation")
     async def action_open_finding(self, ident: str, role: str = "subject", index: int = 0) -> None:
         """Read-only navigation: a finding never becomes a kick or a ban, and never guesses who a player is."""
@@ -1910,13 +1923,8 @@ class OniApp(App):
                   row.reporter if role == "reporter" else
                   row.subjects[index] if role == "subject" and 0 <= index < len(row.subjects) else {})
         target = target if isinstance(target, dict) else {}
-        self.action_station(st.index)
-        ready = asyncio.Event()
-        self.call_after_refresh(ready.set)
-        await asyncio.wait_for(ready.wait(), 3)
-        if self.cur is not st:
+        if not await self.show_assets(st):
             return
-        self.action_tab("assets")
         notice, player_id, verified = "Server opened.", str(target.get("id") or ""), None
         try:
             reply = await st.rcon.call("players") if st.online else {}
@@ -3386,13 +3394,8 @@ class OniApp(App):
         if found is None or found.index >= len(self.stations):
             return
         st = self.stations[found.index]
-        self.action_station(st.index)
-        ready = asyncio.Event()
-        self.call_after_refresh(ready.set)
-        await asyncio.wait_for(ready.wait(), 3)
-        if self.cur is not st:
+        if not await self.show_assets(st):
             return
-        self.action_tab("assets")
         self.paint_players()
         roster = self.query_one("#players", Roster)
         if found.key in roster.ids:

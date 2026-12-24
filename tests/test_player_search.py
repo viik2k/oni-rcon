@@ -85,3 +85,30 @@ def test_ctrl_f_opens_the_player_on_their_server():
             assert await until(pilot, lambda: app.query_one("#players").selected == p["player_id"])
             assert app.cur is st and app.query_one("#tabs").active == "assets"
     asyncio.run(go())
+
+
+def test_two_players_with_the_same_key_keep_their_own_rows():
+    from oni_rcon.app import OniApp, Station
+    from oni_rcon.config import Server
+    from oni_rcon.player_search import PlayerSearch
+
+    class On(Station):
+        online = True
+
+    st = On(Server(port=2302), "Alpha", index=0)  # no IDs: the key falls back to the name
+    st.data["players"] = {"players": [{"name": "Guest", "service_tag": "A1"}, {"name": "Guest", "service_tag": "B2"},
+                                      {"name": "Zed", "player_id": "f" * 32}]}
+
+    async def go():
+        app = OniApp([Server(port=1)], by="pytest", intro=False)  # nothing to connect to
+        async with app.run_test(size=(140, 40)) as pilot:
+            app.push_screen(view := PlayerSearch([st]))
+            for _ in range(30):  # filled at once, not at the 2 s refresh
+                await pilot.pause(0.05)
+                if view.results:
+                    break
+            table = view.query_one("#find-results")
+            for key, p in view.results.items():
+                assert [str(c) for c in table.get_row(key)[:2]] == [p.name, p.tag or "—"]
+            assert table.row_count == 3
+    asyncio.run(go())

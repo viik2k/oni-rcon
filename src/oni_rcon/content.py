@@ -161,12 +161,14 @@ def ordered(rows: list[Item], how: str = "name", flip: bool = False) -> list[Ite
 def arrange(items: list[Item], what: str, how: str = "name", text: str = "",
             flip: bool = False) -> list[tuple[str, str, list[Item]]]:
     """(group key, group title, items) in the order shown, filtered by text (every word must match) and ordered.
-    Empty groups are left out."""
-    words = text.lower().split()
+    Approximate matches show only when nothing matches as typed: Enter takes the first row, and a typo's guess in an
+    earlier group mustn't beat the exact name in a later one. Empty groups are left out."""
+    scores = {id(i): fuzzy.score(text, i.words()) for i in items}
+    slips = 0 if 0 in scores.values() else 99
     groups = MAP_GROUPS if what == "maps" else MODE_GROUPS
     out = []
     for key, title in groups:
-        rows = ordered([i for i in items if i.group == key and (not words or fuzzy.matches(text, i.words()))], how, flip)
+        rows = ordered([i for i in items if i.group == key and (s := scores[id(i)]) is not None and s <= slips], how, flip)
         if rows:
             out.append((key, title, rows))
     return out

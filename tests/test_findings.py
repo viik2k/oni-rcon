@@ -354,3 +354,11 @@ def test_opening_a_finding_selects_only_the_player_it_names_by_id():
             assert app.cur is st
             assert await until(pilot, lambda: any("nobody selected" in str(n.message) for n in app._notifications))
     asyncio.run(go())
+
+
+def test_a_server_clock_a_little_ahead_still_raises_a_cheat_flag():
+    for skew in (-20, 0, 1, 20):
+        f = Findings(now=lambda: 1000.5)
+        assert f.ingest("0", {"event": "cheat", "name": "Lark", "text": "speed", "time": 1000 + skew}), skew
+        assert f.recent()[0].at <= 1000.5  # so it's listed at once
+    assert not Findings(now=lambda: 1000.5).ingest("0", {"event": "cheat", "name": "Lark", "time": 1100})

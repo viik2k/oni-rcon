@@ -7,7 +7,6 @@ import re
 import shlex
 import unicodedata
 from dataclasses import dataclass
-from functools import lru_cache
 
 from rich.text import Text
 from textual import on
@@ -16,6 +15,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Button, DataTable, Input, Static
 
+from . import fuzzy
 from .app import Dialog, pick, redact_text, target_of, team_of
 from .art import DIM
 
@@ -48,28 +48,13 @@ def filter_terms(query: str) -> list[str]:
         return normalized(query).replace('"', "").replace("'", "").split()
 
 
-@lru_cache(maxsize=4096)
 def name_distance(term: str, name: str) -> int | None:
-    """A small bounded edit distance (one adjacent swap counts as one) from the term to the name or to a word of it;
-    None when it is more than 1 away (2 for terms of 8+), or the term is under 4 characters."""
+    """The edit distance (one adjacent swap counts as one) from the term to the name or to a word of it; None when it
+    is more than 1 away (2 for terms of 8+), or the term is under 4 characters."""
     if not 4 <= len(term) <= 64:
         return None
     limit = 1 if len(term) < 8 else 2
-    best = limit + 1
-    for candidate in {name, *re.findall(r"\w+", name)}:
-        if len(candidate) > 64 or abs(len(term) - len(candidate)) > limit:
-            continue
-        prevprev: list[int] = []
-        prev = list(range(len(candidate) + 1))
-        for i, left in enumerate(term, 1):
-            row = [i]
-            for j, right in enumerate(candidate, 1):
-                cost = min(row[-1] + 1, prev[j] + 1, prev[j - 1] + (left != right))
-                if i > 1 and j > 1 and left == candidate[j - 2] and term[i - 2] == right:
-                    cost = min(cost, prevprev[j - 2] + 1)
-                row.append(cost)
-            prevprev, prev = prev, row
-        best = min(best, prev[-1])
+    best = min(fuzzy.distance(term, word, limit) for word in {name, *re.findall(r"\w+", name)})
     return best if best <= limit else None
 
 
@@ -114,7 +99,6 @@ class PlayerSearch(Dialog):
     """Type to filter; Enter (or OPEN) takes you to the player's server with them selected on F1."""
     BINDINGS = [Binding("escape", "dismiss(None)", show=False), Binding("down", "focus_results", show=False)]
     DEFAULT_CSS = """
-    PlayerSearch .dialog { width: 94%; max-width: 150; height: 85%; }
     PlayerSearch #find-q { margin: 1 0; }
     PlayerSearch #find-results { height: 1fr; min-height: 4; }
     PlayerSearch #find-note { height: auto; color: $text-muted; }
@@ -142,7 +126,7 @@ class PlayerSearch(Dialog):
         self.query_one("#find-results", DataTable).add_columns("Player", "Tag", "Clan", "Team", "Server", "Player ID",
                                                                "Match")
         self.query_one("#find-q", Input).focus()
-        self.show()
+        self.call_after_refresh(self.show)  # not mounted until this handler returns
         self.set_interval(2, self.show)  # rosters change while it's open
 
     def show(self) -> None:
@@ -151,9 +135,14 @@ class PlayerSearch(Dialog):
         table = self.query_one("#find-results", DataTable)
         keep = table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value if table.row_count else None
         ranked = ranked_players(everyone(self.stations), self.query_one("#find-q", Input).value)
-        self.results = {f"{p.index}:{p.key}": p for p, _ in ranked}
+        # numbered when two players share a key (no ID and the same name), so every row shows its own player
+        self.results, scores = {}, []
+        for p, s in ranked:
+            key = f"{p.index}:{p.key}"
+            self.results[key if key not in self.results else f"{key}#{len(self.results)}"] = p
+            scores.append(s)
         table.clear()
-        for (p, s), key in zip(ranked, self.results):
+        for (key, p), s in zip(self.results.items(), scores):
             ident = redact_text(p.id[:8] + "…", self.redact) if len(p.id) > 8 else redact_text(p.id, self.redact)
             table.add_row(Text(p.name), Text(p.tag or "—"), Text(p.clan or "—"), Text(p.team or "—"), Text(p.server),
                           Text(ident or "—", DIM), Text("approximate name" if s else "exact", DIM), key=key)

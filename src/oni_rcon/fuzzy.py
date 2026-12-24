@@ -87,16 +87,3 @@ def score(query: str, *texts) -> int | None:
 
 def matches(query: str, *texts) -> bool:
     return score(query, *texts) is not None
-
-
-def rank(query: str, items, text_of):
-    """Items that match, closest first: the whole query word for word, then fewest slips (stable among equals)."""
-    phrase = " ".join(terms(query))
-    out = []
-    for i, x in enumerate(items):
-        texts = text_of(x)
-        s = score(query, *texts)
-        if s is not None:
-            whole = bool(phrase) and phrase in norm(" ".join(str(t or "") for t in texts))
-            out.append((not whole, s, i, x))
-    return [x for *_, x in sorted(out, key=lambda r: r[:3])]

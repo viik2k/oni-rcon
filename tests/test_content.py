@@ -125,3 +125,11 @@ def test_load_map_and_mode_from_the_browser():
             assert "keep the current rules" in str(app.screen.query_one("#browse-tree").root.children[0].label)
             await pilot.press("escape")
     asyncio.run(go())
+
+
+def test_an_exact_name_beats_a_guess_in_an_earlier_group():
+    entries = [{"kind": "map", "name": "Guardian", "reference": "guardian"},
+               {"kind": "variant", "name": "Guardians", "reference": "Guardians"}]
+    first = lambda text: arrange(items_for(entries, {}), "maps", text=text)[0][2][0].name  # what Enter takes
+    assert first("guardians") == "Guardians"
+    assert first("guardain") == "Guardian"  # nothing matches as typed: the typo still finds it

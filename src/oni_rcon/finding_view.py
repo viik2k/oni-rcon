@@ -30,7 +30,6 @@ def chat_status(context):
 class FindingsView(Dialog):
     BINDINGS = [Binding('escape', 'dismiss(None)', show=False)]
     DEFAULT_CSS = '''
-    FindingsView .dialog { width: 94%; max-width: 140; height: 92%; padding: 0 1; }
     FindingsView .dialog-title { margin-bottom: 0; }
     FindingsView #findings-coverage { height: auto; max-height: 3; color: $text-muted; }
     FindingsView #findings-history { height: 1fr; min-height: 5; overflow-x: hidden; }
